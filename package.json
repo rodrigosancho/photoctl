@@ -1,0 +1,23 @@
+{
+  "name": "photos-organizer",
+  "version": "1.0.0",
+  "description": "",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --loader=esmock --test",
+    "test:unit": "node --loader=esmock --test test/commands",
+    "test:integration": "node --loader=esmock --test test/integration"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "commander": "^14.0.2",
+    "esmock": "^2.7.3",
+    "node-ssh": "^13.2.1"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3"
+  }
+}
