@@ -19,20 +19,19 @@ const resolveRemote = (remotePath) => {
 
 // Mock SSH Client that executes commands locally on the FS
 class LocalFSSSHClient {
-    async connect() {
-        this.ssh = {
-            getFile: async (local, remote) => {
-                const src = resolveRemote(remote);
-                await fs.copyFile(src, local);
-            },
-            putFile: async (local, remote) => {
-                const dest = resolveRemote(remote);
-                await fs.mkdir(path.dirname(dest), { recursive: true });
-                await fs.copyFile(local, dest);
-            }
-        };
-    }
+    async connect() { }
     async disconnect() { }
+
+    async uploadFile(local, remote) {
+        const dest = resolveRemote(remote);
+        await fs.mkdir(path.dirname(dest), { recursive: true });
+        await fs.copyFile(local, dest);
+    }
+
+    async downloadFile(local, remote) {
+        const src = resolveRemote(remote);
+        await fs.copyFile(src, local);
+    }
 
     async exec(cmd) {
         // Parse basic commands used by Executor
@@ -86,6 +85,41 @@ class LocalFSSSHClient {
                 const target = match[1];
                 await fs.rm(resolveRemote(target), { force: true });
             }
+        } else if (cmd.startsWith('find ')) {
+            // find "PATH" -depth -type d -empty
+            const match = cmd.match(/find ["']?([^"']+)["']?/);
+            if (!match) return '';
+            const remoteRoot = match[1];
+            const localRoot = resolveRemote(remoteRoot);
+
+            // Recursive helper to find empty dirs
+            const results = [];
+            const getEmptyDirs = async (dir) => {
+                try {
+                    const entries = await fs.readdir(dir);
+                    if (entries.length === 0) {
+                        const rel = path.relative(testRoot, dir);
+                        results.push('/' + rel);
+                        return;
+                    }
+                    for (const entry of entries) {
+                        const full = path.join(dir, entry);
+                        const stat = await fs.stat(full);
+                        if (stat.isDirectory()) {
+                            await getEmptyDirs(full);
+                        }
+                    }
+                } catch { } // ignore
+            };
+            await getEmptyDirs(localRoot);
+            return results.join('\n');
+
+        } else if (cmd.startsWith('rmdir ')) {
+            const match = cmd.match(/rmdir ["']?([^"']+)["']?/);
+            if (match) {
+                await fs.rmdir(resolveRemote(match[1]));
+            }
+            return '';
         } else if (cmd.includes('exiv2') || cmd.includes('touch')) {
             // Ignore metadata writes
             return '';
@@ -236,6 +270,76 @@ describe('Apply Integration', () => {
         try {
             await fs.stat(destLocal);
             assert.fail('Dest should not exist in dry run');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
+    });
+
+    test('should revert files with --revert flag and clean up', async () => {
+        // Setup: File already imported in library
+        const destFile = '/volume1/photos/library/2023/10/revert.jpg';
+        const destLocal = resolveRemote(destFile);
+        const sourceFile = '/volume1/inbox/revert.jpg';
+        const sourceLocal = resolveRemote(sourceFile);
+
+        await fs.mkdir(path.dirname(destLocal), { recursive: true });
+        await fs.writeFile(destLocal, 'revert-content');
+        // Ensure source dir exists (so we can revert to it)
+        await fs.mkdir(path.dirname(sourceLocal), { recursive: true });
+
+        // Create plan that produced this
+        const plan = [{
+            action: 'IMPORT',
+            targetPath: '2023/10/revert.jpg',
+            asset: {
+                path: sourceFile,
+                sourcePath: sourceFile,
+                hash: 'rev',
+                device: 'test',
+                date: new Date().toISOString()
+            }
+        }];
+        const planFile = path.join(testRoot, 'revert-plan.json');
+        await fs.writeFile(planFile, JSON.stringify(plan));
+
+        metaRemote = '/metadata-revert';
+        await fs.mkdir(resolveRemote(metaRemote), { recursive: true });
+
+        const { Command } = await import('commander');
+        const program = new Command();
+        program.option('--host <h>').option('--username <u>').option('--agent <a>').option('--library <p>');
+        program.addCommand(applyCommand);
+
+        await program.parseAsync([
+            'node', 'tool',
+            '--host', 'localhost',
+            '--username', 'test',
+            'apply',
+            planFile,
+            '--revert',
+            '--meta', metaRemote,
+            '--library', '/volume1/photos/library'
+        ]);
+
+        // Verify moves back to source
+        const restoredContent = await fs.readFile(sourceLocal, 'utf-8');
+        assert.strictEqual(restoredContent, 'revert-content');
+
+        // Verify dest file is gone
+        try {
+            await fs.stat(destLocal);
+            assert.fail('Destination file should be gone');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
+
+        // Verify cleanup: destination directory /volume1/photos/library/2023/10 should be gone (if empty)
+        // Since we only had one file, it should be empty now.
+        // check mock find logic: it returns empty dirs. 
+        // We need to check if 2023/10 is gone.
+        try {
+            await fs.stat(path.dirname(destLocal));
+            // It might exist if our mock find didn't list it or cleanup failed? 
+            // Our mock find lists empty dirs. 
+            // cleanupEmptyDirs uses that list to rmdir.
+            // If it works, it should be gone.
+            assert.fail('Destination directory should be cleaned up');
         } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
     });
 });

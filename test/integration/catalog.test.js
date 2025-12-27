@@ -29,20 +29,19 @@ async function getFiles(dir) {
 
 // Mock SSH Client
 class LocalFSSSHClient {
-    async connect() {
-        this.ssh = {
-            putFile: async (local, remote) => {
-                const dest = resolveRemote(remote);
-                await fs.mkdir(path.dirname(dest), { recursive: true });
-                await fs.copyFile(local, dest);
-            },
-            getFile: async (local, remote) => {
-                const src = resolveRemote(remote);
-                await fs.copyFile(src, local);
-            }
-        };
-    }
+    async connect() { }
     async disconnect() { }
+
+    async uploadFile(local, remote) {
+        const dest = resolveRemote(remote);
+        await fs.mkdir(path.dirname(dest), { recursive: true });
+        await fs.copyFile(local, dest);
+    }
+
+    async downloadFile(local, remote) {
+        const src = resolveRemote(remote);
+        await fs.copyFile(src, local);
+    }
 
     async exec(cmd) {
         // Check directory existence: [ -d "/path" ] && echo "yes" || echo "no"
@@ -94,7 +93,7 @@ class LocalFSSSHClient {
                     results.push(`${stats.size} ${Math.floor(stats.mtimeMs / 1000)} ${remotePath}`);
                 }
                 return results.join('\n');
-            } catch (err) {
+            } catch {
                 // If dir doesn't exist, generic find error or empty
                 return '';
             }
@@ -118,7 +117,7 @@ class LocalFSSSHClient {
                     // Output: hash  path
                     // sha1sum output usually separates by two spaces
                     output += `${hash}  ${p}\n`;
-                } catch (err) {
+                } catch {
                     // ignore missing
                 }
             }

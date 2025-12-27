@@ -4,8 +4,8 @@ import { formatDateForFilename, getLibraryFolder, generateSequenceFilename } fro
 export class LibraryController {
     constructor(store) {
         this.store = store;
-        // Un hash solo se considera duplicado si ya ha sido 'importado' oficialmente
-        // a la librería organizada.
+        // A hash is only considered duplicate if it has been officially 'imported'
+        // into the organized library.
         this.knownHashes = new Set();
         for (const entry of store.imported) {
             if (entry.hash) {
@@ -14,7 +14,7 @@ export class LibraryController {
         }
 
         this.knownPaths = new Set();
-        // Las rutas conocidas sirven para evitar colisiones de nombres (files con mismo nombre)
+        // Known paths serve to avoid name collisions (files with the same name)
         for (const entry of Object.values(store.hashes)) {
             this.knownPaths.add(entry.finalPath);
         }

@@ -29,20 +29,19 @@ async function getFiles(dir) {
 }
 
 class WorkflowMockSSH {
-    constructor() {
-        this.ssh = {
-            getFile: async (local, remote) => {
-                await fs.copyFile(resolveRemote(remote), local);
-            },
-            putFile: async (local, remote) => {
-                const remotePath = resolveRemote(remote);
-                await fs.mkdir(path.dirname(remotePath), { recursive: true });
-                await fs.copyFile(local, remotePath);
-            }
-        };
-    }
+    constructor() { }
     async connect() { }
     async disconnect() { }
+
+    async uploadFile(local, remote) {
+        const remotePath = resolveRemote(remote);
+        await fs.mkdir(path.dirname(remotePath), { recursive: true });
+        await fs.copyFile(local, remotePath);
+    }
+
+    async downloadFile(local, remote) {
+        await fs.copyFile(resolveRemote(remote), local);
+    }
 
     async getDirs(dir) {
         const dirents = await fs.readdir(dir, { withFileTypes: true });
@@ -105,7 +104,7 @@ class WorkflowMockSSH {
                     results.push(`${stats.size} ${Math.floor(stats.mtimeMs / 1000)} ${remotePath}`);
                 }
                 return results.join('\n');
-            } catch (err) {
+            } catch {
                 return '';
             }
         }
@@ -166,9 +165,9 @@ class WorkflowMockSSH {
 }
 
 describe('Photo Workflow Integration', () => {
-    let scanCommand, planCommand, applyCommand, indexCommand, cleanupCommand, revertCommand;
+    let scanCommand, planCommand, applyCommand, indexCommand;
     let sharedMetaDir;
-    let program;
+
 
     // Helper to run CLI commands
     const run = async (args) => {
@@ -190,8 +189,6 @@ describe('Photo Workflow Integration', () => {
         prog.addCommand(planCommand);
         prog.addCommand(applyCommand);
         prog.addCommand(indexCommand);
-        prog.addCommand(cleanupCommand);
-        prog.addCommand(revertCommand);
 
         // suppress console logs during tests to keep output clean? 
         // Or keep them for debug.
@@ -219,15 +216,11 @@ describe('Photo Workflow Integration', () => {
         const planMod = await esmock('../../src/cli/commands/plan.js', mockInfra);
         const applyMod = await esmock('../../src/cli/commands/apply.js', mockInfra);
         const indexMod = await esmock('../../src/cli/commands/index.js', mockInfra);
-        const cleanupMod = await esmock('../../src/cli/commands/cleanup.js', mockInfra);
-        const revertMod = await esmock('../../src/cli/commands/revert.js', mockInfra);
 
         scanCommand = scanMod.scanCommand;
         planCommand = planMod.planCommand;
         applyCommand = applyMod.applyCommand;
         indexCommand = indexMod.indexCommand;
-        cleanupCommand = cleanupMod.cleanupCommand;
-        revertCommand = revertMod.revertCommand;
     });
 
     afterEach(async () => {
@@ -340,7 +333,7 @@ describe('Photo Workflow Integration', () => {
         const mm = String(date.getMonth() + 1).padStart(2, '0');
         const dd = String(date.getDate()).padStart(2, '0');
         // Default device is 'inbox' in scanner
-        const name = `${yyyy}${mm}${dd}_inbox.jpg`;
+        const name = `IMG_${yyyy}${mm}${dd}_inbox.jpg`;
 
         const existingPath = path.join(libDir, name);
         await fs.writeFile(existingPath, 'content-A');
@@ -408,31 +401,46 @@ describe('Photo Workflow Integration', () => {
         assert.match(libFiles[0], /2023.*trip\.jpg|2023.*\.jpg/);
     });
 
-    test('Scenario 5: Cleanup empty directories', async () => {
-        // 1. Setup nested empty directories
-        const emptyBase = path.join(testRoot, 'volume1/empty_test');
-        const nestedEmpty = path.join(emptyBase, 'a/b/c');
-        await fs.mkdir(nestedEmpty, { recursive: true });
+    test('Scenario 5: Automatic Cleanup after Apply', async () => {
+        // 1. Setup nested inbox to verify cleanup
+        const nestedInbox = path.join(testRoot, 'volume1/inbox/nested/deep');
+        await fs.mkdir(nestedInbox, { recursive: true });
+        const photoPath = path.join(nestedInbox, 'photo.jpg');
+        await fs.writeFile(photoPath, 'content-cleanup');
+        const date = new Date('2023-10-25T10:00:00Z');
+        await fs.utimes(photoPath, date, date);
 
-        const partialEmpty = path.join(emptyBase, 'with_file');
-        await fs.mkdir(partialEmpty, { recursive: true });
-        await fs.writeFile(path.join(partialEmpty, 'keep.me'), 'do not delete');
+        // 2. Scan
+        const scanFile = path.join(testRoot, 'scan.json');
+        await run(['scan', '/volume1/inbox', '-o', scanFile]);
 
-        // 2. Run cleanup
-        await run(['cleanup', '/volume1/empty_test']);
+        // 3. Plan
+        const planFile = path.join(testRoot, 'plan.json');
+        await run(['plan', scanFile, '-o', planFile, '--meta', sharedMetaDir]);
 
-        // 3. Verification
-        // /volume1/empty_test/a/b/c should be gone
-        // /volume1/empty_test/with_file should still exist
+        // 4. Apply
+        await run(['apply', planFile, '--apply', '--meta', sharedMetaDir, '--library', '/volume1/photos/library']);
+
+        // 5. Verification
+        // The file should be moved
         try {
-            await fs.access(resolveRemote('/volume1/empty_test/a/b/c'));
-            assert.fail('Empty nested directory should have been removed');
-        } catch (err) {
-            assert.strictEqual(err.code, 'ENOENT');
-        }
+            await fs.stat(photoPath);
+            assert.fail('Source file should be gone');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
 
-        const stat = await fs.stat(resolveRemote('/volume1/empty_test/with_file'));
-        assert.ok(stat.isDirectory(), 'Non-empty directory should still exist');
+        // The nested directories should be gone (cleaned up)
+        try {
+            await fs.stat(path.join(testRoot, 'volume1/inbox/nested/deep'));
+            assert.fail('Deep directory should be removed');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
+
+        try {
+            await fs.stat(path.join(testRoot, 'volume1/inbox/nested'));
+            assert.fail('Nested directory should be removed');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
+
+        // Inbox root should remain
+        assert.ok((await fs.stat(path.join(testRoot, 'volume1/inbox'))).isDirectory());
     });
 
     test('Scenario 6: Revert Import', async () => {
@@ -466,7 +474,8 @@ describe('Photo Workflow Integration', () => {
         assert.ok(hashes[hash], 'Metadata should contain the hash');
 
         // 3. Revert
-        await run(['revert', planFile, '--apply', '--meta', sharedMetaDir, '--library', '/volume1/photos/library']);
+        // Use apply --revert
+        await run(['apply', planFile, '--revert', '--meta', sharedMetaDir, '--library', '/volume1/photos/library']);
 
         // 4. Verification
         // File should be back in inbox
@@ -477,7 +486,7 @@ describe('Photo Workflow Integration', () => {
         const hashesAfter = JSON.parse(await fs.readFile(path.join(testRoot, sharedMetaDir, 'hashes.json'), 'utf-8'));
         assert.ok(!hashesAfter[hash], 'Metadata should no longer contain the hash');
 
-        // Library folder for that year should be empty or gone (cleanup not strictly required here but good to check)
+        // Library folder for that year should be empty or gone
         const libFiles = await getFiles(path.join(testRoot, 'volume1/photos/library'));
         assert.strictEqual(libFiles.length, 0, 'Library should be empty after revert');
     });
@@ -506,16 +515,5 @@ describe('Photo Workflow Integration', () => {
         // 4. Verification
         assert.strictEqual(planData[0].asset.device, 'whatsapp');
         assert.match(planData[0].targetPath, /whatsapp/);
-    });
-
-    test('Scenario 8: Cleanup with invalid path', async () => {
-        // Pass explicit path to check handling of invalid paths
-        try {
-            await run(['cleanup', '/invalid/path']);
-        } catch (err) {
-            // If it throws, good.
-        }
-        // Just ensuring it doesn't crash broadly
-        assert.ok(true);
     });
 });

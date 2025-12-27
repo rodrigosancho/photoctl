@@ -1,5 +1,4 @@
 import * as path from 'path';
-import exifr from 'exifr';
 import shell from 'shell-escape';
 
 export class Scanner {
@@ -41,22 +40,22 @@ export class Scanner {
                         if (relPath.startsWith('/')) relPath = relPath.substring(1);
                     }
 
-                    // Determinar Source dinámico basado en la estructura de carpetas
-                    // Pero ignorando carpetas que parecen años (4 dígitos)
+                    // Determine Source dynamically based on folder structure
+                    // But ignoring folders that look like years (4 digits)
                     let source = deviceFallback;
                     const pathParts = relPath.split('/').filter(p => !p.match(/^\d{4}$/));
                     if (pathParts.length > 1) {
-                        // Si hay subcarpetas que no son años, usamos la primera como source
+                        // If there are subfolders that are not years, use the first one as source
                         source = pathParts[0];
                     }
 
-                    // WhatsApp check (prioridad alta)
+                    // WhatsApp check (high priority)
                     const normalizedPath = fullPath.toLowerCase();
                     if (normalizedPath.split('/').some(p => p.includes('whatsapp'))) {
                         source = 'whatsapp';
                     }
 
-                    // Determinar Date: 1. Nombre de archivo, 2. Modificación (stat)
+                    // Determine Date: 1. Filename, 2. Modification (stat)
                     let assetDate = new Date(timestamp * 1000);
                     let dateSource = 'stat';
 
@@ -87,9 +86,9 @@ export class Scanner {
     }
 
     _extractDateFromFilename(filename) {
-        // Buscamos cualquier bloque de 8 dígitos que parezca una fecha (YYYYMMDD)
+        // Look for any 8-digit block that looks like a date (YYYYMMDD)
         const match = filename.match(/(\d{4})(\d{2})(\d{2})/);
-        // O formato YYYY-MM-DD
+        // Or format YYYY-MM-DD
         const match2 = filename.match(/(\d{4})-(\d{2})-(\d{2})/);
 
         const mArr = match || match2;
@@ -100,7 +99,7 @@ export class Scanner {
             const d = parseInt(mArr[3]);
 
             if (y > 1990 && y < 2100 && m >= 0 && m < 12 && d > 0 && d <= 31) {
-                // Forzamos las 12:00 en UTC para máxima estabilidad
+                // Force 12:00 in UTC for maximum stability
                 return new Date(Date.UTC(y, m, d, 12, 0, 0));
             }
         }

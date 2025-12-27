@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import * as fs from 'fs/promises';
 import { SSHClient } from '../../infra/ssh.js';
 import { Hasher } from '../../infra/hasher.js';
-import { loadMetadata } from '../../core/metadata.js';
+import { MetadataManager } from '../../core/metadata-manager.js';
 import { LibraryController } from '../../core/library.js';
 import { resolveRemotePath } from '../../core/paths.js';
 
@@ -50,8 +50,16 @@ export const planCommand = new Command('plan')
                 console.log(`Using remote metadata path: ${metadataPath}`);
             }
 
-            const metadata = await loadMetadata(metadataPath, ssh);
-            const library = new LibraryController(metadata);
+            const metadataManager = new MetadataManager(metadataPath, ssh);
+            await metadataManager.load();
+
+            // Adapter for LibraryController which expects raw metadata object { hashes, imported }
+            // Ideally we refactor LibraryController too, but for now:
+            const metadataCompat = {
+                hashes: metadataManager.hashes,
+                imported: metadataManager.imported
+            };
+            const library = new LibraryController(metadataCompat);
 
             console.log(`Loaded metadata from ${metadataPath}. Initializing plan...`);
 
@@ -98,7 +106,7 @@ export const planCommand = new Command('plan')
                 // and the fresh scan is correct.
                 //
                 // Strategy: Only use metadata if we strictly need it (e.g. device) or if scan date is missing.
-                const metaEntry = metadata.hashes[hash];
+                const metaEntry = metadataManager.getAsset(hash);
                 if (metaEntry) {
                     // Try to get device from metadata if scan didn't find a good one
                     const isBadDevice = !asset.device ||

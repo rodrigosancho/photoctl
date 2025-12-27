@@ -39,7 +39,7 @@ export class Executor {
             try {
                 // If file exists, exit 1
                 await this.ssh.exec(`[ ! -f ${safeDest} ]`);
-            } catch (e) {
+            } catch {
                 throw new Error(`Destination exists: ${dest}`);
             }
         }
@@ -54,10 +54,10 @@ export class Executor {
         const pad = (n) => String(n).padStart(2, '0');
         const dateStr = `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 
-        // Estrategia:
-        // 1. Limpiamos solo si se solicita (por ejemplo, para WhatsApp corrupto).
-        // 2. Inyectamos las etiquetas de fecha esenciales.
-        // 3. Sincronizamos la fecha del sistema de archivos (Filesystem).
+        // Strategy:
+        // 1. Force clean only if requested (e.g. for corrupt WhatsApp).
+        // 2. Inject essential date tags.
+        // 3. Synchronize filesystem modification date.
 
         const safeTarget = shell([target]);
         const cleanCmd = `exiv2 rm ${safeTarget} 2>/dev/null || true`;
@@ -98,7 +98,7 @@ export class Executor {
         }
         await this.ssh.exec(writeCmd);
 
-        // Fallback garantizado: Sincronizamos la fecha de modificación del archivo
+        // Guaranteed fallback: Synchronize file modification date
         await this.setFileTime(target, date);
     }
 
@@ -127,5 +127,41 @@ export class Executor {
             throw new Error(`Refusing to delete unsafe path: ${target}`);
         }
         await this.ssh.exec(cmd);
+    }
+
+    async cleanupEmptyDirs(remotePath) {
+        // Portably find and list empty directories
+        // -depth ensures we process subdirectories before parents
+        const findCmd = `find "${remotePath}" -depth -type d -empty`;
+
+        if (this.dryRun) {
+            console.log(`[DRY-RUN] Finding empty directories in ${remotePath}`);
+            console.log(`[DRY-RUN] find "${remotePath}" -depth -type d -empty -delete`);
+            return;
+        }
+
+        try {
+            const output = await this.ssh.exec(findCmd);
+            const dirs = output.split('\n').filter(d => d.trim().length > 0);
+
+            if (dirs.length === 0) {
+                return;
+            }
+
+            console.log(`Found ${dirs.length} empty directories in ${remotePath}. Removing...`);
+
+            for (const dir of dirs) {
+                try {
+                    await this.ssh.exec(`rmdir "${dir}"`);
+                } catch (err) {
+                    console.log(`Failed to remove ${dir}: ${err.message}`);
+                }
+            }
+        } catch (err) {
+            // find might fail if dir doesn't exist, which is fine
+            if (!err.message.includes('No such file')) {
+                console.error(`Cleanup warning: ${err.message}`);
+            }
+        }
     }
 }

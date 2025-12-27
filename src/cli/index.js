@@ -5,8 +5,6 @@ import { scanCommand } from './commands/scan.js';
 import { planCommand } from './commands/plan.js';
 import { applyCommand } from './commands/apply.js';
 import { indexCommand } from './commands/index.js';
-import { cleanupCommand } from './commands/cleanup.js';
-import { revertCommand } from './commands/revert.js';
 
 dotenv.config();
 
@@ -34,7 +32,5 @@ program.addCommand(scanCommand);
 program.addCommand(planCommand);
 program.addCommand(applyCommand);
 program.addCommand(indexCommand);
-program.addCommand(cleanupCommand);
-program.addCommand(revertCommand);
 
 program.parse(process.argv);

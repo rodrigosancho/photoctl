@@ -48,8 +48,18 @@ describe('Plan Command', () => {
                     constructor() { return libraryMockInstance; }
                 }
             },
-            '../../src/core/metadata.js': {
-                loadMetadata: mock.fn(async () => ({ hashes: {}, imported: [] }))
+            '../../src/core/metadata-manager.js': {
+                MetadataManager: class MockMetadataManager {
+                    constructor() {
+                        this.hashes = {};
+                        this.imported = [];
+                    }
+                    async load() { }
+                    async save() { }
+                    getAsset() { return null; }
+                    setAsset() { }
+                    addImported() { }
+                }
             }
         });
         planCommand = module.planCommand;

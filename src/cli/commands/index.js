@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { SSHClient } from '../../infra/ssh.js';
 import { Scanner } from '../../infra/scanner.js';
 import { Hasher } from '../../infra/hasher.js';
-import { loadMetadata, saveMetadata } from '../../core/metadata.js';
+import { MetadataManager } from '../../core/metadata-manager.js';
 import { resolveRemotePath } from '../../core/paths.js';
 import * as path from 'path';
 
@@ -61,12 +61,12 @@ export const indexCommand = new Command('index')
 
             // Move metadata loading HERE to fail early if path is wrong and to sync before hashing
             console.log('Synchronizing metadata...');
-            let metadata = await loadMetadata(metadataPath, ssh);
+            const metadataManager = new MetadataManager(metadataPath, ssh);
+            await metadataManager.load();
 
             if (rebuild) {
                 console.log('⚠️  Rebuild mode enabled: Clearing existing index and starting fresh.');
-                metadata.hashes = {};
-                metadata.imported = [];
+                metadataManager.reset();
             }
 
             const scanTargets = [];
@@ -98,7 +98,7 @@ export const indexCommand = new Command('index')
             if (allAssets.length === 0) {
                 console.log('No files found to index.');
                 if (rebuild) {
-                    await saveMetadata(metadataPath, metadata, ssh);
+                    await metadataManager.save();
                     console.log('Index cleared successfully.');
                 }
                 return;
@@ -138,12 +138,12 @@ export const indexCommand = new Command('index')
             const extractExifRemote = async (fullPath) => {
                 const result = { model: null, date: null };
                 try {
-                    // Extraer Modelo
+                    // Extract Model
                     const outModel = await ssh.exec(`exiv2 -pt "${fullPath}" | grep "Exif.Image.Model"`).catch(() => '');
                     const partsM = outModel.trim().split(/\s{2,}/);
                     if (partsM.length >= 4) result.model = toKebabCase(partsM[3]);
 
-                    // Extraer Fecha Original: Exif.Photo.DateTimeOriginal
+                    // Extract Original Date: Exif.Photo.DateTimeOriginal
                     const outDate = await ssh.exec(`exiv2 -pt "${fullPath}" | grep "Exif.Photo.DateTimeOriginal"`).catch(() => '');
                     const partsD = outDate.trim().split(/\s{2,}/);
                     if (partsD.length >= 4) {
@@ -152,9 +152,9 @@ export const indexCommand = new Command('index')
                             const dateParts = d[0].split(':');
                             const timeParts = d[1].split(':');
                             result.date = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], timeParts[0], timeParts[1], timeParts[2]);
-                        } catch (e) { /* invalid date format */ }
+                        } catch { /* invalid date format */ }
                     }
-                } catch (e) { /* ignore */ }
+                } catch { /* ignore */ }
                 return result;
             };
 
@@ -166,10 +166,10 @@ export const indexCommand = new Command('index')
                     const hash = globalMap.get(fullPath);
                     if (!hash) return;
 
-                    let entry = metadata.hashes[hash];
+                    let entry = metadataManager.getAsset(hash);
                     const isNew = !entry;
 
-                    // Necesita enriquecimiento si es nuevo O si el source actual es genérico/sucio
+                    // Needs enrichment if new OR if current source is generic/messy
                     const isMessy = entry && (
                         entry.source === 'inbox' ||
                         entry.source === 'catalog' ||
@@ -200,9 +200,9 @@ export const indexCommand = new Command('index')
                                 capturedAt: asset.date,
                                 source: asset.device
                             };
-                            metadata.hashes[hash] = entry;
+                            metadataManager.setAsset(hash, entry);
                             if (asset._catalogType === 'library') {
-                                metadata.imported.push(entry);
+                                metadataManager.addImported(entry);
                             }
                             newItems++;
                         } else if (isMessy) {
@@ -223,7 +223,7 @@ export const indexCommand = new Command('index')
             process.stdout.write('\n');
 
             // 4. Save
-            await saveMetadata(metadataPath, metadata, ssh);
+            await metadataManager.save();
             console.log(`Indexing complete. Metadata saved to ${metadataPath}`);
             console.log(`New items indexed: ${newItems}`);
             console.log(`Items enriched (EXIF/Date fix): ${enrichedItems}`);

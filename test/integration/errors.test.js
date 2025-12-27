@@ -9,7 +9,7 @@ import esmock from 'esmock';
 class MockSSH {
     async connect() { }
     async disconnect() { }
-    async exec(cmd) { return ''; }
+    async exec() { return ''; }
 }
 
 describe('CLI Error Handling', () => {

@@ -57,7 +57,7 @@ export class SSHClient {
         if (!this.connected) throw new Error("SSH Client not connected");
         // We use base64 to avoid encoding issues with binary data over stdout
         const cmd = `head -c ${sizeBytes} "${remotePath}" | base64`;
-        const output = await this.ssh.exec(cmd);
+        const output = await this.exec(cmd);
         return Buffer.from(output, 'base64');
     }
 
