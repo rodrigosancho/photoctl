@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { SSHClient } from '../../infra/ssh.js';
 import { Scanner } from '../../infra/scanner.js';
+import { resolveRemotePath } from '../../core/paths.js';
 import * as fs from 'fs/promises';
 
 export const scanCommand = new Command('scan')
@@ -8,14 +9,23 @@ export const scanCommand = new Command('scan')
     .argument('<remotePath>', 'Path on NAS to scan (e.g. /volume1/inbox/iphone)')
     .requiredOption('-o, --output <file>', 'Output JSON file path')
     .option('--device <device>', 'Device name (default: derived from folder name)')
-    .action(async (remotePath, options) => {
+    .action(async (remotePathArg, options) => {
         const parentOpts = scanCommand.parent?.opts();
+        const nasRoot = parentOpts?.root || '';
+        const inboxPath = parentOpts?.inbox || 'inbox';
         const config = {
             host: parentOpts?.host,
             username: parentOpts?.username,
             password: parentOpts?.password,
             privateKey: parentOpts?.privateKey,
+            agent: parentOpts?.agent,
         };
+
+        const getRemotePath = (p) => resolveRemotePath(p, nasRoot, config.username);
+
+        const remotePath = remotePathArg.startsWith('/')
+            ? remotePathArg
+            : getRemotePath(`${inboxPath}/${remotePathArg}`);
 
         if (!config.host || !config.username) {
             console.error('Error: SSH host and username are required (via flags or env vars)');

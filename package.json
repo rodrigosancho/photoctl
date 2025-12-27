@@ -7,17 +7,24 @@
   "scripts": {
     "test": "node --loader=esmock --test",
     "test:unit": "node --loader=esmock --test test/commands",
-    "test:integration": "node --loader=esmock --test test/integration"
+    "test:integration": "node --loader=esmock --test test/integration",
+    "lint": "oxlint .",
+    "format": "oxfmt .",
+    "test:coverage": "c8 npm test"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "c8": "^10.1.3",
     "commander": "^14.0.2",
     "esmock": "^2.7.3",
-    "node-ssh": "^13.2.1"
+    "node-ssh": "^13.2.1",
+    "oxlint": "^0.10.0"
   },
   "dependencies": {
-    "dotenv": "^17.2.3"
+    "dotenv": "^17.2.3",
+    "exifr": "^7.1.3",
+    "shell-escape": "^0.2.0"
   }
 }

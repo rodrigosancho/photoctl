@@ -1,96 +1,127 @@
 # Photos Organizer (photoctl)
 
-A CLI tool designed to manage and organize photos on a NAS via SSH. It follows a **Scan -> Plan -> Apply** workflow to ensure safe and predictable file operations.
+A CLI tool designed to manage and organize photos on a NAS via SSH. It follows a **Scan -> Plan -> Apply** workflow to ensure safety and predictability.
 
 ## Features
 
+- **Progress tracking**: Real-time progress bars for hashing, EXIF extraction, and file operations.
+- **Smart Sourcing**: Automatically identifies 'source' via WhatsApp folders, EXIF camera models (normalized), or folder names.
+- **Remote Metadata**: Metadata is stored directly on the NAS as JSON (sibling to your library and inbox) to act as a source of truth.
 - **Scan**: Scans a remote directory for media files.
-- **Plan**: Hashes files, checks for duplicates against a metadata store, and generates an import/action plan.
-- **Apply**: Executes the plan (moves files, updates metadata). Supports a dry-run mode.
+- **Plan**: Hashes files on the NAS, checks for duplicates against the remote index, and generates an action plan.
+- **Apply**: Executes the plan (moves files, updates remote metadata). Supports a dry-run mode by default.
+- **Security**: Robust path sanitization and safer execution of SSH commands to prevent injection.
+- **Performance**: Optimized execution grouping moves by folder and using batch concurrency to efficiently use network/CPU without saturation.
 
 ## Setup
 
 1.  **Install dependencies**:
     ```bash
     npm install
+    # or
+    npm ci
     ```
 
 2.  **Environment Variables**:
-    Create a `.env` file or export the following variables to avoid passing them as flags every time:
-
+    Create a `.env` file with your connection details.
+    
     ```bash
-    SSH_HOST=your-nas-host
+    # SSH Connection
+    SSH_HOST=your-nas-ip
     SSH_USERNAME=your-username
-    SSH_PASSWORD=optional-password
-    SSH_PRIVATE_KEY=/path/to/private/key
+    # Recommended: use private key
+    SSH_PRIVATE_KEY=/Users/your-user/.ssh/id_rsa
+    # Optional: SSH_PASSWORD=secret
+    
+    # NAS Paths (Relative to NAS_ROOT or Absolute)
+    NAS_ROOT=/volume1/photos
+    LIBRARY_PATH=library
+    DUPLICATES_PATH=duplicates
+    REJECTED_PATH=rejected
+    INBOX_PATH=inbox
     ```
 
 ## Usage
 
- The CLI entry point is `src/cli/index.js`. You might want to link it or map it to `photoctl`.
+A wrapper script `photoctl.sh` is provided for easier execution as it pre-loads `.env`.
 
-### 1. Scan
-Scans a folder on the remote server and outputs a list of assets.
-
-```bash
-node src/cli/index.js scan /volume1/inbox/iphone -o scan.json
-```
-
-**Options**:
-- `-o, --output <file>`: (Required) Output JSON file path.
-- `--device <name>`: Override device name (default is folder name).
-
-### 2. Plan
-Reads the scan result, calculates hashes on the server, checks against the library metadata, and creates an execution plan.
+### 1. Index (Analysis & Initial Load)
+Scans your existing library and inbox on the NAS, identifies camera models via EXIF, and initializes the remote metadata `hashes.json` and `imported.json`.
 
 ```bash
-node src/cli/index.js plan scan.json -o plan.json
+./photoctl.sh index [remotePath] [--rebuild]
 ```
+*   **`[remotePath]`**: (Optional) Path to a specific folder. If omitted, it checks `LIBRARY_PATH` and `INBOX_PATH` from config.
+*   **`--rebuild`**: (Optional) Ignore existing metadata and rebuild the index from scratch. This will re-hash and re-extract EXIF for all files.
 
-**Options**:
-- `-o, --output <file>`: (Required) Output JSON plan file.
-- `--meta <dir>`: Metadata directory (default: `metadata`).
+### 2. Scan
+Scans a specific folder on the remote server (e.g., your newest uploads in `inbox`) and outputs a list of assets to a JSON file locally.
 
-### 3. Apply
+```bash
+./photoctl.sh scan <remotePath> -o scan.json
+```
+*   **`<remotePath>`**: Path on NAS to scan.
+*   **`-o, --output <file>`**: (Required) Output JSON file path.
+*   **`--device <name>`**: Override device name (fallback if no WhatsApp/EXIF is found).
+*   **`--json`**: Output metadata in JSON format (implicit with `-o`).
+
+### 3. Plan
+Reads the scan result, calculates hashes on the NAS for the scanned files, checks for duplicates against the index, and creates an execution plan.
+
+```bash
+./photoctl.sh plan scan.json -o plan.json
+```
+*   **`<scanFile>`**: JSON scan result file.
+*   **`-o, --output <file>`**: (Required) Output JSON plan file.
+*   **`--meta <dir>`**: Metadata directory on NAS (defaults to 'metadata' sibling to root).
+
+### 4. Apply
 Executes the generated plan. By default, it runs in **dry-run** mode.
 
 ```bash
-node src/cli/index.js apply plan.json --apply
+./photoctl.sh apply plan.json [--apply]
 ```
+*   **`--apply`**: Actually execute commands (move/delete) and update remote metadata. Omit for dry-run.
+*   **`--clean-metadata`**: Force clean/rewrite EXIF metadata for imported files (useful for fixing WhatsApp dates).
+*   **`--force`**: Overwrite existing destination files if they exist (Dangerous). By default, the tool skips conflicting files.
 
-**Options**:
-- `--apply`: Actually execute commands (move/delete). Omit for dry-run.
-- `--meta <dir>`: Metadata directory (must match the one used in `plan`).
+### 5. Cleanup
+Removes empty directories from a remote path recursively.
 
-### Global Options
-All commands accept these if not set via environment variables:
+```bash
+./photoctl.sh cleanup <remotePath> [--dry-run]
+```
+*   **`<remotePath>`**: Path on NAS to clean up.
+*   **`--dry-run`**: Show what would be removed without deleting.
+
+### 6. Revert
+Reverts an import plan, moving files back to their original source paths and removing them from the metadata index.
+
+```bash
+./photoctl.sh revert <planFile> [--apply]
+```
+*   **`<planFile>`**: The original plan file used for import.
+*   **`--apply`**: Actually execute moves. Omit for dry-run.
+
+## Global Options
+All commands accept these (overriding `.env`):
 - `--host <host>`
 - `--username <username>`
 - `--password <password>`
 - `--private-key <path>`
+- `--root <path>`: Override `NAS_ROOT`.
+- `--help`: Display help.
 
 ## Development
 
-This project uses `node:test` for testing and `esmock` for mocking ES modules.
+- **Run All Tests**: `npm test`
+- **Coverage**: `npm run test:coverage` (Uses c8)
+- **Unit Tests**: `npm run test:unit`
+- **Integration Tests**: `npm run test:integration`
+- **Linting**: `npm run lint`
 
-### Running Tests
-
--   **Run All Tests**:
-    ```bash
-    npm test
-    ```
--   **Run Unit Tests**:
-    ```bash
-    npm run test:unit
-    ```
--   **Run Integration Tests**:
-    ```bash
-    npm run test:integration
-    ```
-
-### Project Structure
-
--   `src/cli`: CLI commands (`scan`, `plan`, `apply`) and entry point.
--   `src/core`: Core logic (`LibraryController`, `metadata`).
--   `src/infra`: Infrastructure adapters (`SSHClient`, `Scanner`, `Hasher`, `Executor`).
--   `test/`: Unit and integration tests.
+## Project Structure
+- `src/cli`: CLI commands and entry point.
+- `src/core`: Core logic (Naming, LibraryController, Metadata management, Path resolution).
+- `src/infra`: Adapters (SSHClient, Scanner with EXIF support, Hasher, Executor).
+- `test/integration`: Comprehensive integration tests covering SSH mocks, workflows, and edge cases.

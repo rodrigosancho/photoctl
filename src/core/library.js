@@ -4,14 +4,20 @@ import { formatDateForFilename, getLibraryFolder, generateSequenceFilename } fro
 export class LibraryController {
     constructor(store) {
         this.store = store;
-        this.knownHashes = new Set(Object.keys(store.hashes));
-        this.knownPaths = new Set();
+        // Un hash solo se considera duplicado si ya ha sido 'importado' oficialmente
+        // a la librería organizada.
+        this.knownHashes = new Set();
+        for (const entry of store.imported) {
+            if (entry.hash) {
+                this.knownHashes.add(entry.hash);
+            }
+        }
 
-        // Populate known paths from store to detect collisions
+        this.knownPaths = new Set();
+        // Las rutas conocidas sirven para evitar colisiones de nombres (files con mismo nombre)
         for (const entry of Object.values(store.hashes)) {
             this.knownPaths.add(entry.finalPath);
         }
-        // Also add imported entries
         for (const entry of store.imported) {
             this.knownPaths.add(entry.finalPath);
         }
@@ -26,7 +32,7 @@ export class LibraryController {
             return {
                 asset,
                 action: 'DUPLICATE',
-                targetPath: `duplicates/${dirname}/${path.basename(asset.path)}`,
+                targetPath: `${dirname}/${path.basename(asset.path)}`,
                 reason: 'hash-exists'
             };
         }
@@ -35,16 +41,23 @@ export class LibraryController {
         let targetDate = asset.date;
         let folder;
         let filenameBase;
+        const deviceSuffix = asset.device || 'unknown';
+
+        const ext = path.extname(asset.filename).toLowerCase();
+
+        let prefix = 'IMG_';
+        if (['.mp4', '.mov', '.avi', '.mkv', '.3gp'].includes(ext)) {
+            prefix = 'VID_';
+        }
 
         if (targetDate) {
             folder = getLibraryFolder(targetDate);
-            filenameBase = formatDateForFilename(targetDate);
+            filenameBase = `${prefix}${formatDateForFilename(targetDate)}_${deviceSuffix}`;
         } else {
             folder = 'unknown-date';
-            filenameBase = path.basename(asset.filename, path.extname(asset.filename));
+            const originalName = path.basename(asset.filename, path.extname(asset.filename));
+            filenameBase = `${originalName}_${deviceSuffix}`;
         }
-
-        const ext = path.extname(asset.filename).toLowerCase();
 
         // 3. Collision resolution
         let sequence = 0;

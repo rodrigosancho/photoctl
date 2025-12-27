@@ -49,7 +49,7 @@ describe('Plan Command', () => {
                 }
             },
             '../../src/core/metadata.js': {
-                loadMetadata: mock.fn(async () => ({}))
+                loadMetadata: mock.fn(async () => ({ hashes: {}, imported: [] }))
             }
         });
         planCommand = module.planCommand;

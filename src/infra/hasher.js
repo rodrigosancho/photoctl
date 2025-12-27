@@ -1,5 +1,5 @@
-import { SSHClient } from './ssh.js';
-import * as path from 'path';
+// import { SSHClient } from './ssh.js';
+// import * as path from 'path';
 
 export class Hasher {
     constructor(ssh) {
@@ -18,9 +18,11 @@ export class Hasher {
         }
     }
 
-    async hashFiles(remoteFullPaths) {
+    async hashFiles(remoteFullPaths, onProgress) {
         const results = new Map();
         const CHUNK_SIZE = 50;
+        let processed = 0;
+        const total = remoteFullPaths.length;
 
         for (let i = 0; i < remoteFullPaths.length; i += CHUNK_SIZE) {
             const chunk = remoteFullPaths.slice(i, i + CHUNK_SIZE);
@@ -37,13 +39,16 @@ export class Hasher {
                         results.set(fpath, hash);
                     }
                 }
+
+                processed += chunk.length;
+                if (onProgress) onProgress(processed, total);
             } catch (e) {
                 console.error(`Batch hash failed, processing individually: ${e.message}`);
                 for (const f of chunk) {
                     try {
                         const h = await this.hashFile(f);
                         results.set(f, h);
-                    } catch (innerE) {
+                    } catch {
                         // ignore
                     }
                 }

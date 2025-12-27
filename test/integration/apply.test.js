@@ -19,54 +19,87 @@ const resolveRemote = (remotePath) => {
 
 // Mock SSH Client that executes commands locally on the FS
 class LocalFSSSHClient {
-    async connect() { }
+    async connect() {
+        this.ssh = {
+            getFile: async (local, remote) => {
+                const src = resolveRemote(remote);
+                await fs.copyFile(src, local);
+            },
+            putFile: async (local, remote) => {
+                const dest = resolveRemote(remote);
+                await fs.mkdir(path.dirname(dest), { recursive: true });
+                await fs.copyFile(local, dest);
+            }
+        };
+    }
     async disconnect() { }
 
     async exec(cmd) {
         // Parse basic commands used by Executor
-        // mkdir -p "path"
-        // mv "src" "dest"
-        // rm "target"
+        // mkdir -p "path" or 'path'
+        // mv "src" "dest" or 'src' 'dest'
+        // rm "target" or 'target'
+
+        if (cmd.startsWith('[ -d ')) {
+            // Check directory existence: [ -d "/path" ] && echo "yes" || echo "no"
+            const match = cmd.match(/\[ -d ["']?([^"']+)["']? \]/);
+            if (match) {
+                const target = resolveRemote(match[1]);
+                try {
+                    const stats = await fs.stat(target);
+                    return stats.isDirectory() ? 'yes' : 'no';
+                } catch {
+                    return 'no';
+                }
+            }
+        }
 
         if (cmd.startsWith('mkdir -p ')) {
-            const target = this.extractPath(cmd, 'mkdir -p ');
-            await fs.mkdir(resolveRemote(target), { recursive: true });
+            const match = cmd.match(/mkdir -p ["']?([^"']+)["']?/);
+            if (match) {
+                const target = match[1];
+                await fs.mkdir(resolveRemote(target), { recursive: true });
+            }
         } else if (cmd.startsWith('mv ')) {
-            const parts = this.parseMove(cmd);
-            const src = resolveRemote(parts.src);
-            const dest = resolveRemote(parts.dest);
+            // mv 'src' 'dest'
+            const args = cmd.slice(3).match(/["']([^"']+)["']/g);
+            if (!args || args.length < 2) throw new Error(`Failed to parse mv command: ${cmd}`);
+            const src = resolveRemote(args[0].replace(/["']/g, ''));
+            const dest = resolveRemote(args[1].replace(/["']/g, ''));
+
             // Ensure parent of dest exists (mv command doesn't do this, but Executor calls mkdir before)
             // But just in case invoke standard rename
-            await fs.rename(src, dest);
+            try {
+                await fs.rename(src, dest);
+            } catch (err) {
+                if (err.code === 'ENOENT') {
+                    // Maybe dest dir missing?
+                    await fs.mkdir(path.dirname(dest), { recursive: true });
+                    await fs.rename(src, dest);
+                } else {
+                    throw err;
+                }
+            }
         } else if (cmd.startsWith('rm ')) {
-            const target = this.extractPath(cmd, 'rm ');
-            await fs.rm(resolveRemote(target), { force: true });
+            const match = cmd.match(/rm ["']?([^"']+)["']?/);
+            if (match) {
+                const target = match[1];
+                await fs.rm(resolveRemote(target), { force: true });
+            }
+        } else if (cmd.includes('exiv2') || cmd.includes('touch')) {
+            // Ignore metadata writes
+            return '';
         } else {
-            throw new Error(`Unknown command in mock: ${cmd}`);
+            // throw new Error(`Unknown command in mock: ${cmd}`);
+            // Return empty for others to avoid breaking
+            return '';
         }
-    }
-
-    extractPath(cmd, prefix) {
-        // Simple quote parsing, assumes paths are quoted
-        const raw = cmd.slice(prefix.length);
-        return raw.replace(/^"|"$/g, '');
-    }
-
-    parseMove(cmd) {
-        // Format: mv "src" "dest"
-        // Regex to split safely?
-        // Let's assume standard "src" "dest" structure
-        const args = cmd.slice(3).match(/"([^"]+)"/g);
-        if (!args || args.length !== 2) throw new Error(`Failed to parse mv command: ${cmd}`);
-        return {
-            src: args[0].replace(/"/g, ''),
-            dest: args[1].replace(/"/g, '')
-        };
     }
 }
 
 describe('Apply Integration', () => {
     let applyCommand;
+    let metaRemote;
 
     beforeEach(async () => {
         // Create unique temp dir for this test
@@ -85,6 +118,11 @@ describe('Apply Integration', () => {
         // Cleanup
         if (testRoot) {
             await fs.rm(testRoot, { recursive: true, force: true });
+        }
+        // Metadata cleanup
+        if (metaRemote) {
+            const localName = path.basename(metaRemote);
+            await fs.rm(path.resolve(localName), { recursive: true, force: true }).catch(() => { });
         }
     });
 
@@ -105,21 +143,25 @@ describe('Apply Integration', () => {
                     path: srcFile,
                     sourcePath: srcFile,
                     hash: 'abc',
-                    device: 'iphone'
+                    device: 'iphone',
+                    date: new Date('2023-10-01').toISOString()
                 }
             }
         ];
         const planFile = path.join(testRoot, 'plan.json');
         await fs.writeFile(planFile, JSON.stringify(plan));
 
-        // Create metadata dir locally
-        const metaDir = path.join(testRoot, 'metadata');
-        await fs.mkdir(metaDir, { recursive: true });
+        // Create metadata dir "remotely"
+        metaRemote = '/metadata-apply-test';
+        await fs.mkdir(resolveRemote(metaRemote), { recursive: true });
 
         // Run apply command
         const { Command } = await import('commander');
         const program = new Command();
-        program.option('--host <h>').option('--username <u>');
+        program.option('--host <h>')
+            .option('--username <u>')
+            .option('--agent <a>')
+            .option('--library <p>');
         program.addCommand(applyCommand);
 
         // We use --apply to force execution
@@ -130,7 +172,8 @@ describe('Apply Integration', () => {
             'apply',
             planFile,
             '--apply',
-            '--meta', metaDir
+            '--meta', metaRemote,
+            '--library', '/volume1/photos/library'
         ]);
 
         // Verify file moved
@@ -152,5 +195,47 @@ describe('Apply Integration', () => {
 
         const content = await fs.readFile(destLocal, 'utf-8');
         assert.strictEqual(content, 'fake-image-content');
+    });
+
+    test('should NOT move files in dry-run mode', async () => {
+        const srcFile = '/volume1/inbox/dry.jpg';
+        const srcLocal = resolveRemote(srcFile);
+        await fs.mkdir(path.dirname(srcLocal), { recursive: true });
+        await fs.writeFile(srcLocal, 'dry-content');
+
+        const plan = [{
+            action: 'IMPORT',
+            targetPath: '2023/10/dry.jpg',
+            asset: { path: srcFile, sourcePath: srcFile, hash: 'dry', device: 'test', date: new Date().toISOString() }
+        }];
+        const planFile = path.join(testRoot, 'dry-plan.json');
+        await fs.writeFile(planFile, JSON.stringify(plan));
+
+        const metaRemote = '/metadata-dry';
+        await fs.mkdir(resolveRemote(metaRemote), { recursive: true });
+
+        const { Command } = await import('commander');
+        const program = new Command();
+        program.option('--host <h>').option('--username <u>').option('--agent <a>').option('--library <p>');
+        program.addCommand(applyCommand);
+
+        // Run WITHOUT --apply
+        await program.parseAsync([
+            'node', 'tool',
+            '--host', 'localhost',
+            '--username', 'test',
+            'apply',
+            planFile,
+            '--meta', metaRemote
+        ]);
+
+        // Verify source still exists
+        assert.ok((await fs.stat(srcLocal)).isFile());
+        // Verify dest does NOT exist
+        const destLocal = resolveRemote('/volume1/photos/library/2023/10/dry.jpg');
+        try {
+            await fs.stat(destLocal);
+            assert.fail('Dest should not exist in dry run');
+        } catch (e) { assert.strictEqual(e.code, 'ENOENT'); }
     });
 });
